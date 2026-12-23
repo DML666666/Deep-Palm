@@ -1,11 +1,4 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-【只 embedding 第2列版】ESM2-3B 31aa 窗口特征提取
-- 只对 CSV 第2列（序列）做 embedding
-- 第1列原样保留（写入 H5 的 uniprotid，用于样本对齐/索引）
-- 第3列原样保留（写入 H5 的 col3_raw；若不存在则用占位符填充）
-"""
+
 
 import os
 import h5py
@@ -18,19 +11,19 @@ CONFIG = {
     "CSV": "/input.tsv",
     "OUT": "/embedding.h5",
 
-    # 仍保留列名匹配能力（匹配不到就按列位置 0/1/2 兜底）
+
     "ID_COL": "ID",   
     "SEQ_COL": "Window",      
     "COL3_COL": "lab",       
 
-    "COL3_PLACEHOLDER": "",  # 第3列缺失时占位符（你也可以改成 "NA"）
+    "COL3_PLACEHOLDER": "",  
 
     "MODEL_PATH": "/esm2_t36_3B_UR50D.pt",
     "MODEL_ID": "esm2_t36_3B_UR50D",
     "DEVICE": "cuda",
     "BATCH_SIZE": 8,
-    "LAYERS": "last4",       # last / last4
-    "CENTER_INDEX": 15,      # 仅用于 mask 统计（若启用）
+    "LAYERS": "last4",      
+    "CENTER_INDEX": 15,      
     "STORE_FP16": True,
     "SAVE_CLS": True,
     "SAVE_MASK_STATS": True,
@@ -39,9 +32,7 @@ CONFIG = {
 }
 
 def load_model_offline(model_id: str, model_path: str, device: str):
-    """
-    离线路径加载 ESM2 模型（兼容 PyTorch 2.6 weights_only=True 默认行为）
-    """
+
     import esm
 
     print(f"[信息] 离线加载 ESM 模型: {model_id}")
@@ -104,7 +95,7 @@ def get_layer_ids(model_id: str, mode: str):
     return [last] if mode == "last" else [last - 3, last - 2, last - 1, last]
 
 def _safe_str_series(s: pd.Series, placeholder: str = ""):
-    # 保留“原始信息”的最佳近似：NaN -> placeholder，其余用 str()
+
     return [placeholder if pd.isna(x) else str(x) for x in s.tolist()]
 
 def main():
@@ -116,7 +107,7 @@ def main():
                 print(f"{k}: {v}")
         print("==========================")
 
-    # 1) 读取 CSV（自动推断分隔符）
+
     df = pd.read_csv(cfg["CSV"], sep=None, engine="python", encoding=cfg["CSV_ENCODING"])
     raw_cols = list(df.columns)
     df.columns = [str(c).strip() for c in df.columns]
@@ -141,7 +132,7 @@ def main():
             return df.columns[fallback_idx]
         return None
 
-    # 按你的要求：第1列保留，第2列 embedding，第3列保留（可缺失）
+
     id_col = get_col_required(cfg.get("ID_COL", ""), 0)
     seq_col = get_col_required(cfg.get("SEQ_COL", ""), 1)
     col3_col = get_col_optional(cfg.get("COL3_COL", ""), 2)
@@ -156,25 +147,25 @@ def main():
     else:
         col3_raw = _safe_str_series(df[col3_col], placeholder=cfg["COL3_PLACEHOLDER"])
 
-    # 2) 加载模型
+
     model, alphabet, batch_converter = load_model_offline(cfg["MODEL_ID"], cfg["MODEL_PATH"], cfg["DEVICE"])
     layer_ids = get_layer_ids(cfg["MODEL_ID"], cfg["LAYERS"])
 
-    # 3) 推断 embedding 维度 D
+
     with torch.no_grad():
         _, _, tokens = batch_converter([("tmp", "A" * 31)])
         tokens = tokens.to(cfg["DEVICE"])
         out = model(tokens, repr_layers=[layer_ids[-1]], return_contacts=False)
         D = out["representations"][layer_ids[-1]].shape[-1]
 
-    # 4) 写 H5
+
     os.makedirs(os.path.dirname(cfg["OUT"]), exist_ok=True)
     use_fp16 = bool(cfg["STORE_FP16"])
     h5_dtype = "f2" if use_fp16 else "f4"
     N = len(seq_31)
 
     with h5py.File(cfg["OUT"], "w") as h5:
-        # 只对第二列（seq_31）产生 embedding
+
         d_win = h5.create_dataset("window_emb", shape=(N, 31, D), dtype=h5_dtype)
         d_cls = h5.create_dataset("cls", shape=(N, D), dtype=h5_dtype) if cfg["SAVE_CLS"] else None
         d_logpC = h5.create_dataset("mask_logp_C", shape=(N,), dtype="f4") if cfg["SAVE_MASK_STATS"] else None
@@ -182,18 +173,18 @@ def main():
 
         str_dt = h5py.string_dtype(encoding="utf-8")
 
-        # 第1列：原样保留（用于索引/对齐）
+ 
         h5.create_dataset("uniprotid", data=ids, dtype=str_dt)
 
-        # 第2列：原始与 31aa 版本都保留；embedding 基于 seq_31
+
         h5.create_dataset("seq_raw", data=seq_raw, dtype=str_dt)
         h5.create_dataset("seq", data=seq_31, dtype=str_dt)
 
-        # 第3列：原样保留（可缺失）
+
         h5.create_dataset("col3_raw", data=[str(x) for x in col3_raw], dtype=str_dt)
         h5.attrs["col3_src_colname"] = (str(col3_col) if col3_col is not None else "")
 
-        # 元信息
+
         h5.attrs["model_id"] = cfg["MODEL_ID"]
         h5.attrs["model_path"] = cfg["MODEL_PATH"] or ""
         h5.attrs["layers"] = cfg["LAYERS"]

@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
 
 import os
 import os.path as p
@@ -12,19 +10,18 @@ import multiprocessing as mp
 import torch
 from esm import pretrained
 
-# ================== 这里改路径 ==================
-# 输入 CSV/TSV：第一列 ID，第二列 seq，其它列忽略
+
 INPUT_CSV = r"/input.tsv"
 
-# 输出目录：所有 PDB 都写在这里（是“目录”不是 .h5 文件）
+
 OUTPUT_DIR = r"/esmfold.pdb"
 
-# 使用多少个进程并行（建议 2~4，根据显存调整）
+
 NUM_WORKERS = 4
-# ============================================
 
 
-# ---- 工具：把列表平均拆成 n 份 ----
+
+
 def chunk_list(lst, n):
     n = max(1, min(n, len(lst)))
     k = int(math.ceil(len(lst) / float(n)))
@@ -37,20 +34,16 @@ def detect_delimiter(path):
         sample = f.read(4096)
     return "\t" if sample.count("\t") > sample.count(",") else ","
 
-
-# ---- 子进程执行函数 ----
 def worker_proc(worker_id, rows_chunk, id_col, seq_col, total_rows):
-    """
-    rows_chunk: 当前进程需要处理的那一部分 row（是列表，每个元素是 dict）
-    """
+   
     torch.set_grad_enabled(False)
 
     print(f"[Worker {worker_id}] start, {len(rows_chunk)} rows")
 
-    # 每个进程各自加载一份模型
+    
     model = pretrained.esmfold_v1()
     if torch.cuda.is_available():
-        torch.cuda.set_device(0)  # 只有一张卡的话固定到 0
+        torch.cuda.set_device(0)  
         model = model.cuda()
     model.eval()
 
@@ -97,20 +90,19 @@ def main():
     print("Input file :", INPUT_CSV)
     print("Output dir :", OUTPUT_DIR)
 
-    # ---------- 检查输入 / 输出 ----------
+
     if not p.exists(INPUT_CSV):
         print("[ERROR] 找不到输入文件:", INPUT_CSV)
         sys.exit(1)
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-    # ---------- 读 CSV/TSV，自动识别列名 ----------
+
     print("[1/3] Loading CSV/TSV ...")
 
     delimiter = detect_delimiter(INPUT_CSV)
     print(f"    Detected delimiter: {repr(delimiter)}")
 
-    # 用 utf-8-sig 自动去掉 BOM
     with open(INPUT_CSV, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f, delimiter=delimiter)
         fieldnames = reader.fieldnames or []
@@ -146,7 +138,7 @@ def main():
         print("[WARN] 文件没有数据行。")
         return
 
-    # 过滤掉已经存在 PDB 的行（避免重复计算）
+
     todo_rows = []
     for r in rows:
         uid = (r.get(id_col) or "").strip()
@@ -163,7 +155,7 @@ def main():
 
     print(f"[INFO] 需要实际折叠的条目数: {len(todo_rows)}")
 
-    # ---------- 多进程切分 ----------
+
     chunks = chunk_list(todo_rows, NUM_WORKERS)
     print(f"[2/3] Using {len(chunks)} workers, "
           f"each ~{len(todo_rows) // max(1, len(chunks))} rows")
@@ -178,7 +170,7 @@ def main():
         p_proc.start()
         procs.append(p_proc)
 
-    # 等所有进程结束
+
     for p_proc in procs:
         p_proc.join()
 
@@ -186,7 +178,6 @@ def main():
 
 
 if __name__ == "__main__":
-    # 对于多进程 + CUDA，推荐 spawn，避免奇怪的 fork 问题
     try:
         mp.set_start_method("spawn")
     except RuntimeError:
